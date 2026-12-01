@@ -30,10 +30,31 @@ export default class SeerbitPayment extends PaymentInterface {
         initializeSeerbitFirebase(this.env.services.orm);
     }
 
+    // Ensure both Odoo core (snake_case) and Owl (camelCase) work:
+    async send_payment_request(uuid) {
+        return this.sendPaymentRequest(uuid);
+    }
+
+    async send_payment_cancel(order, uuid) {
+        return this.sendPaymentCancel(order, uuid);
+    }
+
+    async send_force_done(line) {
+        return this.sendForceDone(line);
+    }
+
     async sendPaymentRequest(uuid) {
-        super.sendPaymentRequest(uuid);
+        if (super.sendPaymentRequest) {
+            super.sendPaymentRequest(uuid);
+        } else if (super.send_payment_request) {
+            super.send_payment_request(uuid);
+        }
         const order = this.pos.getOrder();
-        const paymentLine = order.getSelectedPaymentline();
+        const lines = order?.payment_ids || order?.paymentlines || [];
+        const paymentLine = (uuid && lines.find?.((l) => l.uuid === uuid)) || order?.getSelectedPaymentline?.();
+        if (!paymentLine) {
+            return false;
+        }
         if (paymentLine.getAmount() < 0.01) {
             await this.env.services.dialog.add(AlertDialog, {
                 title: _t("Amount Error"),
@@ -46,7 +67,11 @@ export default class SeerbitPayment extends PaymentInterface {
     }
 
     async sendPaymentCancel(order, uuid) {
-        super.sendPaymentCancel(order, uuid);
+        if (super.sendPaymentCancel) {
+            super.sendPaymentCancel(order, uuid);
+        } else if (super.send_payment_cancel) {
+            super.send_payment_cancel(order, uuid);
+        }
         this.seerbit_was_cancelled = true;
         this._reset_seerbit_state();
         return true;
