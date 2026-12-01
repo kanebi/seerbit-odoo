@@ -117,28 +117,8 @@ class ResPartner(models.Model):
             _logger.warning(f"Seerbit Recon Debug {payment.name}: Valid Liquidity Accounts expected by Odoo: {valid_accs}")
             return
 
-        st_line = self.env['account.bank.statement.line'].create({
-            'payment_ref': payment.memo or 'Seerbit Payment',
-            'journal_id': payment.journal_id.id,
-            'amount': payment.amount if payment.payment_type == 'inbound' else -payment.amount,
-            'date': payment.date,
-            'partner_id': payment.partner_id.id,
-        })
-
-        if st_line.move_id.state == 'draft':
-            st_line.move_id.action_post()
-
-        suspense_line = st_line.move_id.line_ids.filtered(lambda l: l.account_id == st_line.journal_id.suspense_account_id)
-        if not suspense_line:
-            # Fallback if no suspense account explicitly set
-            suspense_line = st_line.move_id.line_ids.filtered(lambda l: l.id != st_line.id and l.account_id != st_line.journal_id.default_account_id)[:1]
-
-        if suspense_line and liquidity_lines:
-            try:
-                suspense_line.account_id = liquidity_lines.account_id.id
-                (suspense_line | liquidity_lines).reconcile()
+        try:
+            if payment._reconcile_seerbit_bank_statement(payment_ref=payment.memo or 'Seerbit Payment'):
                 _logger.info(f"Successfully bank-reconciled Seerbit payment {payment.name}")
-            except Exception as e:
-                _logger.error(f"Failed to bank-reconcile Seerbit payment {payment.name}: {e}")
-        else:
-            _logger.warning(f"Seerbit Recon: Could not find suspense line for payment {payment.name}")
+        except Exception as e:
+            _logger.error(f"Failed to bank-reconcile Seerbit payment {payment.name}: {e}")

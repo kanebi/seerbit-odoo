@@ -457,33 +457,14 @@ class SeerbitVirtualAccount(models.Model):
         self.message_post(body=f"Seerbit Payment Received: Amount {amount}, Reference: {reference}")
 
     def _reconcile_seerbit_payment(self, payment):
-        if payment.state != 'in_process':
-            return
-
-        liquidity_lines, _, _ = payment._seek_for_lines()
-        if not liquidity_lines:
-            return
-
         partner_bank = self.env['res.partner.bank'].search([
             ('partner_id', '=', payment.partner_id.id),
-            ('acc_number', '=', self.account_number)
+            ('acc_number', '=', self.account_number),
         ], limit=1)
-
-        st_line = self.env['account.bank.statement.line'].create({
-            'payment_ref': payment.memo or 'Seerbit Auto Sync',
-            'journal_id': payment.journal_id.id,
-            'amount': payment.amount if payment.payment_type == 'inbound' else -payment.amount,
-            'date': payment.date,
-            'partner_id': payment.partner_id.id,
-            'partner_bank_id': partner_bank.id if partner_bank else False,
-        })
-
-        suspense_line = st_line.move_id.line_ids.filtered(
-            lambda l: l.account_id == st_line.journal_id.suspense_account_id
+        payment._reconcile_seerbit_bank_statement(
+            partner_bank=partner_bank,
+            payment_ref=payment.memo or 'Seerbit Auto Sync',
         )
-        if suspense_line and liquidity_lines:
-            suspense_line.account_id = liquidity_lines.account_id.id
-            (suspense_line + liquidity_lines).reconcile()
 
     def unlink(self):
         from ..services.seerbit_api import SeerbitAPI
