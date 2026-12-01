@@ -441,12 +441,17 @@ class TestPosVirtualAccount(SeerbitCommon):
         company_no_email.partner_id.write({'email': False})
         company_no_email.write({'email': False})
 
-        pm = self.env['pos.payment.method'].create({
-            'name': 'Till Transfer 1',
-            'company_id': company_no_email.id,
-            'payment_method_type': 'transfer',
-            'seerbit_transfer_type': 'static',
-        })
+        with patch.object(
+            type(self.env['pos.payment.method']),
+            '_generate_static_va',
+            return_value=False,
+        ):
+            pm = self.env['pos.payment.method'].create({
+                'name': 'Till Transfer 1',
+                'company_id': company_no_email.id,
+                'payment_method_type': 'transfer',
+                'seerbit_transfer_type': 'static',
+            })
 
         mock_response = {
             'code': 'S20',
@@ -472,13 +477,7 @@ class TestPosVirtualAccount(SeerbitCommon):
 
     def test_regenerate_static_va_creates_new_account_and_updates_pm(self):
         company = self.company_a
-        pm = self.env['pos.payment.method'].create({
-            'name': 'Regen Till',
-            'company_id': company.id,
-            'payment_method_type': 'transfer',
-            'seerbit_transfer_type': 'static',
-        })
-        # Mock initial VA
+        # Create initial VA first so payment method creation does not trigger external HTTP calls
         old_va = self.env['seerbit.virtual.account'].create({
             'name': 'Old VA',
             'company_id': company.id,
@@ -487,7 +486,13 @@ class TestPosVirtualAccount(SeerbitCommon):
             'reference': 'POS_STATIC_OLD',
             'va_type': 'pos_static',
         })
-        pm.seerbit_va_id = old_va.id
+        pm = self.env['pos.payment.method'].create({
+            'name': 'Regen Till',
+            'company_id': company.id,
+            'payment_method_type': 'transfer',
+            'seerbit_transfer_type': 'static',
+            'seerbit_va_id': old_va.id,
+        })
 
         # Now regenerate
         mock_new_response = {
