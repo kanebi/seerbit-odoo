@@ -345,22 +345,7 @@ class SeerbitPayout(models.Model):
                             pass
 
         try:
-            liquidity_lines, _, _ = payment._seek_for_lines()
-            if liquidity_lines:
-                st_line = self.env['account.bank.statement.line'].create({
-                    'payment_ref': payment.memo or 'Seerbit Payout',
-                    'journal_id': payment.journal_id.id,
-                    'amount': -payment.amount,
-                    'date': payment.date,
-                    'partner_id': payment.partner_id.id if payment.partner_id else False,
-                })
-
-                suspense_line = st_line.move_id.line_ids.filtered(
-                    lambda l: l.account_id == st_line.journal_id.suspense_account_id
-                )
-                if suspense_line:
-                    suspense_line.account_id = liquidity_lines.account_id.id
-                    (suspense_line | liquidity_lines).reconcile()
+            payment._reconcile_seerbit_bank_statement(payment_ref=payment.memo or 'Seerbit Payout')
         except Exception as e:
             _logger.error("Failed to auto-reconcile bank statement for payout: %s", str(e))
 
