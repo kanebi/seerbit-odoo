@@ -18,7 +18,11 @@ PaymentScreenPaymentLines.components = {
 
 patch(PaymentScreenPaymentLines.prototype, {
     toggleSeerbitAccordion(line) {
-        line.seerbit_expanded = !line.seerbit_expanded;
+        const expanding = !line.seerbit_expanded;
+        line.seerbit_expanded = expanding;
+        if (expanding && !line.isSelected?.() && this.props.selectLine) {
+            this.props.selectLine(line.uuid);
+        }
     },
     openSeerbitModal(line, options = {}) {
         if (!line || line._seerbit_modal_open) {
@@ -30,7 +34,7 @@ patch(PaymentScreenPaymentLines.prototype, {
 
         if (line.seerbit_is_partially_matched) {
             // Calculate unpaid balance remaining on the order
-            const currentDue = order?.get_due ? order.get_due() : (order?.totalDue !== undefined ? order.totalDue : 0);
+            const currentDue = order?.get_due ? order.get_due() : (order?.remainingDue !== undefined ? order.remainingDue : (order?.totalDue !== undefined ? order.totalDue : 0));
             balanceRequired = Math.max(0, currentDue);
 
             // On open: update line to add balance required so total order tender is accounted for
@@ -99,7 +103,7 @@ patch(PosOrder.prototype, {
                     line.payment_status !== "done"
                 ))
         );
-        const due = this.get_due ? this.get_due() : (this.totalDue || 0);
+        const due = this.get_due ? this.get_due() : (this.remainingDue !== undefined ? this.remainingDue : (this.totalDue || 0));
         if (hasUnmatchedTransfer && due > 0.001) {
             return false;
         }
@@ -150,7 +154,7 @@ patch(PaymentScreen.prototype, {
         const originalSettled = Number(line.seerbit_matched_amount || 0);
 
         if (line.seerbit_is_partially_matched) {
-            const currentDue = order?.get_due ? order.get_due() : (order?.totalDue !== undefined ? order.totalDue : 0);
+            const currentDue = order?.get_due ? order.get_due() : (order?.remainingDue !== undefined ? order.remainingDue : (order?.totalDue !== undefined ? order.totalDue : 0));
             balanceRequired = Math.max(0, currentDue);
             if (balanceRequired > 0.001) {
                 const newAmount = originalSettled + balanceRequired;
@@ -187,7 +191,7 @@ patch(PaymentScreen.prototype, {
         if (paymentMethod?.payment_method_type === "transfer") {
             const amountDue = this.currentOrder.getDefaultAmountDueToPayIn ?
                 this.currentOrder.getDefaultAmountDueToPayIn(paymentMethod) :
-                (this.currentOrder.get_due ? this.currentOrder.get_due() : this.currentOrder.totalDue);
+                (this.currentOrder.get_due ? this.currentOrder.get_due() : (this.currentOrder.remainingDue !== undefined ? this.currentOrder.remainingDue : this.currentOrder.totalDue));
             if (amountDue <= 1.0) {
                 this.dialog.add(AlertDialog, {
                     title: _t("Amount Too Low"),
@@ -260,7 +264,9 @@ patch(PaymentScreen.prototype, {
             (line) => line.payment_method_id?.payment_method_type === "transfer" &&
                 line.seerbit_is_partially_matched
         );
-        const orderDue = this.currentOrder.get_due ? this.currentOrder.get_due() : (this.currentOrder.totalDue || 0);
+        const orderDue = this.currentOrder.get_due
+            ? this.currentOrder.get_due()
+            : (this.currentOrder.remainingDue !== undefined ? this.currentOrder.remainingDue : (this.currentOrder.totalDue || 0));
         if (partialTransfer && orderDue > 0.01) {
             this.dialog.add(AlertDialog, {
                 title: _t("Partial Transfer Incomplete"),
@@ -276,7 +282,9 @@ patch(PaymentScreen.prototype, {
         const hasCash = this.payment_methods_from_config?.some?.((pm) => pm.type === "cash" || pm.is_cash_count) ||
                         this.pos.config?.payment_method_ids?.some?.((pm) => pm.type === "cash" || pm.is_cash_count);
         if (!hasCash && this.currentOrder) {
-            const change = this.currentOrder.get_change ? this.currentOrder.get_change() : (this.currentOrder.amount_return || 0);
+            const change = this.currentOrder.get_change
+                ? this.currentOrder.get_change()
+                : (this.currentOrder.change !== undefined ? this.currentOrder.change : (this.currentOrder.amount_return || 0));
             if (change > 0.001) {
                 const transferLine = this.paymentLines.find(
                     (l) => (l.payment_method_id?.payment_method_type === "transfer" ||
@@ -285,7 +293,8 @@ patch(PaymentScreen.prototype, {
                             l.seerbit_va_transaction_id) && l.amount > 0
                 );
                 if (transferLine) {
-                    const newAmount = Math.max(0, transferLine.amount - change);
+                    const lineAmt = transferLine.getAmount ? transferLine.getAmount() : (transferLine.get_amount ? transferLine.get_amount() : (transferLine.amount || 0));
+                    const newAmount = Math.max(0, lineAmt - change);
                     if (transferLine.set_amount) {
                         transferLine.set_amount(newAmount);
                     } else if (transferLine.setAmount) {

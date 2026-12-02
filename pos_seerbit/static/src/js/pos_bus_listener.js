@@ -77,7 +77,9 @@ export const posSeerbitBusService = {
                 return;
             }
             const isPaid = order.isPaid ? order.isPaid() : (order.is_paid ? order.is_paid() : false);
-            const due = order.get_due ? order.get_due() : (order.totalDue !== undefined ? order.totalDue : 0);
+            const due = order.get_due
+                ? order.get_due()
+                : (order.remainingDue !== undefined ? order.remainingDue : (order.totalDue !== undefined ? order.totalDue : 0));
             if (!isPaid && due > 0.01) {
                 return;
             }
@@ -93,7 +95,7 @@ export const posSeerbitBusService = {
                     } else {
                         // Background order or when cashier is on TicketScreen
                         if (typeof luxon !== "undefined" && luxon.DateTime) {
-                            order.date_order = luxon.DateTime.now().toFormat("yyyy-MM-dd HH:mm:ss");
+                            order.date_order = luxon.DateTime.now().toUTC().toFormat("yyyy-MM-dd HH:mm:ss");
                         } else {
                             order.date_order = new Date().toISOString();
                         }
@@ -101,7 +103,9 @@ export const posSeerbitBusService = {
                             pos.addPendingOrder([order.id]);
                         }
                         order.state = "paid";
-                        if (typeof order.set_screen_data === "function") {
+                        if (typeof order.setScreenData === "function") {
+                            order.setScreenData({ name: "ReceiptScreen", props: { orderUuid: order.uuid } });
+                        } else if (typeof order.set_screen_data === "function") {
                             order.set_screen_data({ name: "ReceiptScreen" });
                         }
                         if (typeof pos.syncAllOrders === "function") {

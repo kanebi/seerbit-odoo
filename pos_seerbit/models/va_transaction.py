@@ -139,10 +139,10 @@ class SeerbitVaTransaction(models.Model):
     notes = fields.Text(string="Notes / Transfer Info")
     raw_payload = fields.Text(string="Raw Webhook Payload")
 
-    _sql_constraints = [
-        ('seerbit_reference_unique', 'unique(reference)',
-         "The SeerBit transaction reference must be unique to prevent duplicate processing."),
-    ]
+    _seerbit_reference_unique = models.Constraint(
+        'unique(reference)',
+        "The SeerBit transaction reference must be unique to prevent duplicate processing.",
+    )
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -355,12 +355,16 @@ class TestPosVaFeatures(SeerbitCommon, HttpCase):
 
     def test_overpayment_without_cash_payment_method(self):
         """Test that overpayment in a cashless session adjusts amount_return to 0.0 and does not raise UserError."""
-        pos_config = self.pos_config
-        pos_config.payment_method_ids = [(6, 0, [self.pm_static.id])]
-        session = pos_config.current_session_id or self.env['pos.session'].create({
-            'config_id': pos_config.id,
+        cashless_config = self.env['pos.config'].create({
+            'name': 'Cashless Overpay POS Config',
+            'company_id': self.company_a.id,
+            'payment_method_ids': [(6, 0, [self.pm_static.id])],
+        })
+        session = self.env['pos.session'].create({
+            'config_id': cashless_config.id,
             'user_id': self.env.uid,
         })
+        session.write({'state': 'opened'})
         order, payment = self._create_pos_order(self.pm_static, 43.0, 'SBT_OVERPAY_01')
         order.session_id = session.id
 

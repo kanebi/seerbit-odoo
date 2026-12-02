@@ -33,7 +33,9 @@ export class SeerbitIncomingPaymentsPopup extends Component {
         let balanceRequired = Number(this.props.balanceRequired || 0);
         if (isReopening && !balanceRequired) {
             const order = this.props.order || (this.pos?.getOrder ? this.pos.getOrder() : this.pos?.get_order?.());
-            const currentDue = order?.get_due ? order.get_due() : (order?.totalDue !== undefined ? order.totalDue : 0);
+            const currentDue = order?.get_due
+                ? order.get_due()
+                : (order?.remainingDue !== undefined ? order.remainingDue : (order?.totalDue !== undefined ? order.totalDue : 0));
             balanceRequired = Math.max(0, currentDue);
         }
 
@@ -115,6 +117,10 @@ export class SeerbitIncomingPaymentsPopup extends Component {
         });
     }
 
+    get pos() {
+        return this.env?.services?.pos;
+    }
+
     get vaId() {
         const v = this.props.vaId;
         const id = Array.isArray(v) ? v[0] : (typeof v === "object" && v !== null ? v.id : v);
@@ -176,7 +182,7 @@ export class SeerbitIncomingPaymentsPopup extends Component {
     async fetchAllPayments() {
         this.state.loadingAllPayments = true;
         try {
-            const currentConfigId = this.props.order?.config_id?.id || this.props.paymentLine?.pos?.config?.id || null;
+            const currentConfigId = this.props.order?.config_id?.id || this.pos?.config?.id || this.props.paymentLine?.pos?.config?.id || null;
             const res = await this.orm.call(
                 "seerbit.va.transaction",
                 "get_all_unmatched_payments_for_pos",
@@ -226,7 +232,7 @@ export class SeerbitIncomingPaymentsPopup extends Component {
         if (!this.vaId && !this.props.accountNumber) return;
         this.state.loading = true;
         try {
-            const orderCreatedAt = this.props.order?.date_order || this.props.order?.creation_date?.toISOString?.() || new Date().toISOString();
+            const orderCreatedAt = this.props.order?.date_order?.toISO?.() || this.props.order?.date_order || this.props.order?.creation_date?.toISOString?.() || new Date().toISOString();
             const data = await this.orm.call(
                 "seerbit.va.transaction",
                 "get_unmatched_payments_for_pos",
@@ -319,7 +325,7 @@ export class SeerbitIncomingPaymentsPopup extends Component {
         }
 
         try {
-            const orderCreatedAt = this.props.order?.date_order || this.props.order?.creation_date?.toISOString?.() || new Date().toISOString();
+            const orderCreatedAt = this.props.order?.date_order?.toISO?.() || this.props.order?.date_order || this.props.order?.creation_date?.toISOString?.() || new Date().toISOString();
             const data = await this.orm.call(
                 "seerbit.va.transaction",
                 "get_unmatched_payments_for_pos",
@@ -429,7 +435,7 @@ export class SeerbitIncomingPaymentsPopup extends Component {
     async _executePaymentSelection(payment) {
         try {
             const orderUuid = this.props.order?.uuid || this.props.order?.pos_reference || this.props.order?.name || String(this.props.order?.id);
-            const currentConfigId = this.props.order?.config_id?.id || this.props.paymentLine?.pos?.config?.id || null;
+            const currentConfigId = this.props.order?.config_id?.id || this.pos?.config?.id || this.props.paymentLine?.pos?.config?.id || null;
             const res = await this.orm.call(
                 "seerbit.va.transaction",
                 "match_payment_to_pos_order_atomic",

@@ -39,7 +39,7 @@ export class SeerbitVaModalPopup extends Component {
         let balanceRequired = Number(this.props.balanceRequired || 0);
         if (isReopening && !balanceRequired) {
             const order = this.pos?.getOrder ? this.pos.getOrder() : this.pos?.get_order?.();
-            const currentDue = order?.get_due ? order.get_due() : (order?.totalDue !== undefined ? order.totalDue : 0);
+            const currentDue = order?.get_due ? order.get_due() : (order?.remainingDue !== undefined ? order.remainingDue : (order?.totalDue !== undefined ? order.totalDue : 0));
             balanceRequired = Math.max(0, currentDue);
         }
 
@@ -494,7 +494,9 @@ export class SeerbitVaModalPopup extends Component {
         try {
             const order = this.pos?.getOrder ? this.pos.getOrder() : this.pos?.get_order?.();
             const orderRef = (order?.pos_reference || order?.name || `ORD_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "");
-            const customer = order?.get_partner ? order.get_partner() : order?.partner;
+            const customer = order?.getPartner
+                ? order.getPartner()
+                : (order?.get_partner ? order.get_partner() : (order?.partner_id || order?.partner));
 
             const res = await this.orm.call(
                 "pos.payment.method",
@@ -593,7 +595,7 @@ export class SeerbitVaModalPopup extends Component {
 
         try {
             const order = this.pos?.getOrder ? this.pos.getOrder() : this.pos?.get_order?.();
-            const orderCreatedAt = order?.date_order || order?.creation_date?.toISOString?.() || new Date().toISOString();
+            const orderCreatedAt = order?.date_order?.toISO?.() || order?.date_order || order?.creation_date?.toISOString?.() || new Date().toISOString();
             const data = await this.orm.call(
                 "seerbit.va.transaction",
                 "get_unmatched_payments_for_pos",
@@ -619,7 +621,7 @@ export class SeerbitVaModalPopup extends Component {
         this.state.loadingPayments = true;
         try {
             const order = this.pos?.getOrder ? this.pos.getOrder() : this.pos?.get_order?.();
-            const orderCreatedAt = order?.date_order || order?.creation_date?.toISOString?.() || new Date().toISOString();
+            const orderCreatedAt = order?.date_order?.toISO?.() || order?.date_order || order?.creation_date?.toISOString?.() || new Date().toISOString();
             const data = await this.orm.call(
                 "seerbit.va.transaction",
                 "get_unmatched_payments_for_pos",
@@ -1053,7 +1055,9 @@ export class SeerbitVaModalPopup extends Component {
             }
 
             const isPaid = order.isPaid ? order.isPaid() : (order.is_paid ? order.is_paid() : false);
-            const due = order.get_due ? order.get_due() : (order.totalDue !== undefined ? order.totalDue : 0);
+            const due = order.get_due
+                ? order.get_due()
+                : (order.remainingDue !== undefined ? order.remainingDue : (order.totalDue !== undefined ? order.totalDue : 0));
             if ((isPaid || due <= 0.01) && due <= 0.01) {
                 setTimeout(async () => {
                     try {

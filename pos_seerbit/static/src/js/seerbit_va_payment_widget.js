@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 import { Component, useState, onMounted, onWillUnmount } from "@odoo/owl";
-import { usePos } from "@point_of_sale/app/store/pos_hook";
+import { usePos } from "@point_of_sale/app/hooks/pos_hook";
 import { _t } from "@web/core/l10n/translation";
 import { useService } from "@web/core/utils/hooks";
 import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
@@ -227,7 +227,9 @@ export class SeerbitVaPaymentWidget extends Component {
         try {
             const order = this.pos.getOrder ? this.pos.getOrder() : this.pos.get_order();
             const orderRef = (order?.pos_reference || order?.name || `ORD_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "");
-            const customer = order?.get_partner ? order.get_partner() : order?.partner;
+            const customer = order?.getPartner
+                ? order.getPartner()
+                : (order?.get_partner ? order.get_partner() : (order?.partner_id || order?.partner));
 
             const res = await this.orm.call(
                 "pos.payment.method",
@@ -288,7 +290,9 @@ export class SeerbitVaPaymentWidget extends Component {
         let amount = this.paymentLine ? (this.paymentLine.getAmount ? this.paymentLine.getAmount() : this.paymentLine.amount || 0) : 0;
         let balanceRequired = 0;
         if (this.paymentLine?.seerbit_is_partially_matched) {
-            const currentDue = order?.get_due ? order.get_due() : (order?.totalDue !== undefined ? order.totalDue : 0);
+            const currentDue = order?.get_due
+                ? order.get_due()
+                : (order?.remainingDue !== undefined ? order.remainingDue : (order?.totalDue !== undefined ? order.totalDue : 0));
             balanceRequired = Math.max(0, currentDue);
             const originalSettled = Number(this.paymentLine.seerbit_matched_amount || 0);
             if (balanceRequired > 0.001) {
@@ -388,7 +392,9 @@ export class SeerbitVaPaymentWidget extends Component {
             }
 
             const isPaid = order.isPaid ? order.isPaid() : (order.is_paid ? order.is_paid() : false);
-            const due = order.get_due ? order.get_due() : (order.totalDue !== undefined ? order.totalDue : 0);
+            const due = order.get_due
+                ? order.get_due()
+                : (order.remainingDue !== undefined ? order.remainingDue : (order.totalDue !== undefined ? order.totalDue : 0));
             if ((isPaid || due <= 0.01) && due <= 0.01) {
                 const validateFn = this.props.validateOrder;
                 const posRef = this.pos;
