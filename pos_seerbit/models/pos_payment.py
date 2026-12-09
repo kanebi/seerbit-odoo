@@ -27,6 +27,13 @@ class PosPayment(models.Model):
         string="SeerBit Transactions",
         readonly=True
     )
+    seerbit_force_validated = fields.Boolean(
+        string="Force Validated Offline",
+        default=False,
+        copy=False,
+        readonly=True,
+        help="Indicates this bank transfer payment was force-validated while offline."
+    )
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -39,7 +46,9 @@ class PosPayment(models.Model):
                     vals['payment_ref_no'] = ref
                 if not vals.get('seerbit_transaction_ref'):
                     vals['seerbit_transaction_ref'] = ref
-                if not vals.get('seerbit_va_transaction_id'):
+                if str(ref).startswith('OFFLINE_FORCE_') and not vals.get('seerbit_force_validated'):
+                    vals['seerbit_force_validated'] = True
+                if not vals.get('seerbit_va_transaction_id') and not str(ref).startswith('OFFLINE_FORCE_'):
                     tx = self.env['seerbit.va.transaction'].search([('reference', '=', ref)], limit=1)
                     if tx:
                         vals['seerbit_va_transaction_id'] = tx.id

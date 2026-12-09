@@ -224,6 +224,8 @@ class SeerbitVaTransaction(models.Model):
     def _broadcast_unmatched_received(self, transaction, has_multiple_same_amount=False):
         va = transaction.va_id
         company = va.company_id
+        if transaction.payment_date and transaction.payment_date < self._get_pos_va_display_cutoff(company=company):
+            return
         if va.va_type == 'pos_static':
             payment_methods = self.env['pos.payment.method'].search([
                 ('company_id', '=', company.id),
@@ -292,12 +294,19 @@ class SeerbitVaTransaction(models.Model):
             )
 
     @api.model
-    def get_unmatched_payments_for_pos(self, va_id, order_created_at_str=None, limit=20, account_number=None):
-        """
-        RPC method called by POS Cashier to view available incoming payments.
-        Lists unmatched payments for this virtual account.
-        Matches by va_id and/or account_number to prevent drops from duplicate VA records.
-        """
+    def _get_pos_va_display_window_days(self, company=None):
+        """Return configured POS VA display window in days (defaults to 1 day / 24h)."""
+        company = self.env['res.company'].seerbit_company(company)
+        days = company.seerbit_pos_va_display_window_days
+        return days if days and days > 0 else 1
+
+    @api.model
+    def _get_pos_va_display_cutoff(self, company=None):
+        days = self._get_pos_va_display_window_days(company=company)
+        return fields.Datetime.now() - datetime.timedelta(days=days)
+
+    @api.model
+    def _resolve_pos_va_and_account(self, va_id, account_number=None):
         if isinstance(va_id, (list, tuple)):
             va_id = va_id[0] if va_id else False
         elif isinstance(va_id, dict):
@@ -315,12 +324,17 @@ class SeerbitVaTransaction(models.Model):
             )
 
         acc_num = str(account_number or (va.account_number if va.exists() else '')).strip()
+        return va, acc_num
 
+    @api.model
+    def _build_unmatched_pos_domain(self, va, acc_num):
+        company = va.company_id if va.exists() else self.env.company
+        cutoff_dt = self._get_pos_va_display_cutoff(company=company)
         domain = [
             ('status', '=', 'successful'),
             ('matching_status', '=', 'unmatched'),
+            ('payment_date', '>=', fields.Datetime.to_string(cutoff_dt)),
         ]
-
         if va.exists() and acc_num:
             domain.extend(['|', ('va_id', '=', va.id), ('account_number', '=', acc_num)])
         elif va.exists():
@@ -328,13 +342,29 @@ class SeerbitVaTransaction(models.Model):
         elif acc_num:
             domain.append(('account_number', '=', acc_num))
         else:
-            return []
+            return None
+        return domain
 
-        if va.exists() and va.va_type == 'pos_static':
-            # For static store virtual accounts, display all unmatched payments from recent days (last 7 days)
-            # so legitimate transfers before or during checkout are immediately visible to the cashier
-            cutoff_dt = fields.Datetime.now() - datetime.timedelta(days=7)
-            domain.append(('payment_date', '>=', fields.Datetime.to_string(cutoff_dt)))
+    @api.model
+    def get_unmatched_payments_count_for_pos(self, va_id, account_number=None):
+        """Return count of unmatched payments within the configured POS VA display window."""
+        va, acc_num = self._resolve_pos_va_and_account(va_id, account_number=account_number)
+        domain = self._build_unmatched_pos_domain(va, acc_num)
+        if not domain:
+            return 0
+        return self.search_count(domain)
+
+    @api.model
+    def get_unmatched_payments_for_pos(self, va_id, order_created_at_str=None, limit=20, account_number=None):
+        """
+        RPC method called by POS Cashier to view available incoming payments.
+        Lists unmatched payments for this virtual account within the configured display window.
+        Matches by va_id and/or account_number to prevent drops from duplicate VA records.
+        """
+        va, acc_num = self._resolve_pos_va_and_account(va_id, account_number=account_number)
+        domain = self._build_unmatched_pos_domain(va, acc_num)
+        if not domain:
+            return []
 
         records = self.search_read(
             domain=domain,
@@ -562,7 +592,7 @@ class SeerbitVaTransaction(models.Model):
         if not all_va_ids and not all_acc_nums:
             return {'till_pms': [], 'payments': []}
 
-        cutoff_dt = fields.Datetime.now() - datetime.timedelta(days=7)
+        cutoff_dt = self._get_pos_va_display_cutoff(company=company_id)
         domain = [
             ('status', '=', 'successful'),
             ('matching_status', '=', 'unmatched'),

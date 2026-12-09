@@ -49,6 +49,7 @@
             <xpath expr="//field[@name='transaction_id']" position="after">
                 <field name="seerbit_payer_name" invisible="not seerbit_payer_name"/>
                 <field name="seerbit_va_transaction_id" invisible="not seerbit_va_transaction_id"/>
+                <field name="seerbit_force_validated" invisible="not seerbit_force_validated"/>
             </xpath>
         </field>
     </record>

@@ -181,7 +181,12 @@ class PosOrder(models.Model):
         for order in self:
             for payment in order.payment_ids:
                 if payment.payment_method_id.payment_method_type == 'transfer':
-                    if not payment.seerbit_va_transaction_id and not payment.seerbit_transaction_ref:
+                    if (
+                        not payment.seerbit_va_transaction_id
+                        and not payment.seerbit_transaction_ref
+                        and not payment.transaction_id
+                        and not payment.seerbit_force_validated
+                    ):
                         raise UserError(
                             _("Order %s cannot be marked as paid: Bank transfer payment (%s) has not been confirmed or matched.")
                             % (order.pos_reference or order.name, payment.payment_method_id.name)
@@ -193,7 +198,12 @@ class PosOrder(models.Model):
             if not draft:
                 for payment in order.payment_ids:
                     if payment.payment_method_id.payment_method_type == 'transfer':
-                        if not payment.seerbit_va_transaction_id and not payment.seerbit_transaction_ref and not payment.transaction_id:
+                        if (
+                            not payment.seerbit_va_transaction_id
+                            and not payment.seerbit_transaction_ref
+                            and not payment.transaction_id
+                            and not payment.seerbit_force_validated
+                        ):
                             raise UserError(
                                 _("Order %s cannot be completed: Bank transfer payment (%s) has not been confirmed or matched.")
                                 % (order.pos_reference or order.name, payment.payment_method_id.name)

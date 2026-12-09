@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 from odoo import fields
+from odoo.exceptions import UserError
 from odoo.tests.common import HttpCase, tagged
 
 from .common import SeerbitCommon
@@ -379,3 +380,146 @@ class TestPosVaFeatures(SeerbitCommon, HttpCase):
 
         self.env['pos.order']._process_payment_lines(pos_order_dict, order, session, draft=False)
         self.assertEqual(pos_order_dict['amount_return'], 0.0)
+
+    def test_offline_force_validated_transfer_syncs_cleanly(self):
+        """Test that an offline force-validated transfer order syncs cleanly via sync_from_ui when back online."""
+        import uuid as py_uuid
+        order_uuid = str(py_uuid.uuid4())
+        pay_uuid = str(py_uuid.uuid4())
+        force_ref = f'OFFLINE_FORCE_{pay_uuid}'
+        sync_payload = {
+            'uuid': order_uuid,
+            'name': f'Order {order_uuid[:8]}',
+            'session_id': self.session.id,
+            'company_id': self.company_a.id,
+            'user_id': self.env.uid,
+            'date_order': fields.Datetime.to_string(fields.Datetime.now()),
+            'pos_reference': f'Order {order_uuid[:8]}',
+            'state': 'paid',
+            'amount_total': 75.0,
+            'amount_tax': 0.0,
+            'amount_paid': 75.0,
+            'amount_return': 0.0,
+            'lines': [[0, 0, {
+                'product_id': self.product.id,
+                'qty': 1,
+                'price_unit': 75.0,
+                'price_subtotal': 75.0,
+                'price_subtotal_incl': 75.0,
+                'uuid': str(py_uuid.uuid4()),
+            }]],
+            'payment_ids': [[0, 0, {
+                'uuid': pay_uuid,
+                'payment_method_id': self.pm_static.id,
+                'amount': 75.0,
+                'payment_date': fields.Datetime.to_string(fields.Datetime.now()),
+                'payment_status': 'done',
+                'seerbit_force_validated': True,
+                'seerbit_transaction_ref': force_ref,
+                'transaction_id': force_ref,
+                'payment_ref_no': force_ref,
+                'seerbit_payer_name': 'Offline Force Validated',
+                'cardholder_name': 'Offline Force Validated',
+                'card_type': 'Seerbit VA (Offline)',
+                'ticket': f'\nBank Transfer (Offline Force Validated)\nRef: {force_ref}',
+            }]],
+        }
+        res = self.env['pos.order'].with_context(config_id=self.pos_config.id).sync_from_ui([sync_payload])
+        synced_order = self.env['pos.order'].search([('uuid', '=', order_uuid)], limit=1)
+        self.assertTrue(synced_order.exists())
+        self.assertEqual(synced_order.state, 'paid')
+        self.assertEqual(len(synced_order.payment_ids), 1)
+        self.assertTrue(synced_order.payment_ids.seerbit_force_validated)
+        self.assertEqual(synced_order.payment_ids.seerbit_transaction_ref, force_ref)
+        self.assertTrue(res)
+
+        # Ensure unconfirmed transfer payment without force flag/ref is still blocked
+        unconfirmed_order, _ = self._create_pos_order(self.pm_static, 50.0, ref='')
+        unconfirmed_order.payment_ids.write({
+            'transaction_id': False,
+            'payment_ref_no': False,
+            'seerbit_transaction_ref': False,
+            'seerbit_force_validated': False,
+        })
+        with self.assertRaises(UserError):
+            unconfirmed_order._process_saved_order(draft=False)
+
+    def test_pos_va_display_window_default_and_settings(self):
+        """Test configurable POS VA display window defaults to 1 day (24h) and filters old payments."""
+        import datetime
+
+        self.assertEqual(self.company_a.seerbit_pos_va_display_window_days, 1)
+
+        now = fields.Datetime.now()
+        Tx = self.env['seerbit.va.transaction']
+
+        recent_tx = Tx.create({
+            'va_id': self.static_va.id,
+            'reference': 'WIN_RECENT_01',
+            'amount': 43.0,
+            'payer_name': 'Recent Payer',
+            'payment_date': now - datetime.timedelta(hours=2),
+            'status': 'successful',
+            'matching_status': 'unmatched',
+        })
+        stale_36h_tx = Tx.create({
+            'va_id': self.static_va.id,
+            'reference': 'WIN_STALE_36H',
+            'amount': 43.0,
+            'payer_name': 'Yesterday Payer',
+            'payment_date': now - datetime.timedelta(hours=36),
+            'status': 'successful',
+            'matching_status': 'unmatched',
+        })
+        stale_6d_tx = Tx.create({
+            'va_id': self.static_va.id,
+            'reference': 'WIN_STALE_6D',
+            'amount': 43.0,
+            'payer_name': 'Old Payer',
+            'payment_date': now - datetime.timedelta(days=6),
+            'status': 'successful',
+            'matching_status': 'unmatched',
+        })
+
+        # Default 1 day (24h): only recent_tx appears in Till tab, count RPC, account fallback, and All Payments
+        res_default = Tx.get_unmatched_payments_for_pos(self.static_va.id)
+        self.assertEqual([r['reference'] for r in res_default], ['WIN_RECENT_01'])
+
+        res_acc_fallback = Tx.get_unmatched_payments_for_pos(False, account_number=self.static_va.account_number)
+        self.assertEqual([r['reference'] for r in res_acc_fallback], ['WIN_RECENT_01'])
+
+        self.assertEqual(Tx.get_unmatched_payments_count_for_pos(self.static_va.id), 1)
+
+        all_default = Tx.get_all_unmatched_payments_for_pos(current_config_id=self.pos_config.id)
+        all_refs_default = {p['reference'] for p in all_default['payments']}
+        self.assertIn('WIN_RECENT_01', all_refs_default)
+        self.assertNotIn('WIN_STALE_36H', all_refs_default)
+        self.assertNotIn('WIN_STALE_6D', all_refs_default)
+
+        # Stale transactions should also not broadcast live POS notifications
+        with patch.object(type(self.session), '_broadcast_seerbit_va_event') as mock_broadcast:
+            Tx._broadcast_unmatched_received(stale_6d_tx)
+            mock_broadcast.assert_not_called()
+            Tx._broadcast_unmatched_received(recent_tx)
+            mock_broadcast.assert_called_once()
+
+        # Configure 7 days via res.config.settings -> all three appear
+        settings = self.env['res.config.settings'].with_company(self.company_a).create({
+            'seerbit_pos_va_display_window_days': 7,
+        })
+        settings.execute()
+        self.assertEqual(self.company_a.seerbit_pos_va_display_window_days, 7)
+
+        res_7d = Tx.get_unmatched_payments_for_pos(self.static_va.id)
+        self.assertEqual(
+            {r['reference'] for r in res_7d},
+            {'WIN_RECENT_01', 'WIN_STALE_36H', 'WIN_STALE_6D'},
+        )
+        self.assertEqual(Tx.get_unmatched_payments_count_for_pos(self.static_va.id), 3)
+
+        all_7d = Tx.get_all_unmatched_payments_for_pos(current_config_id=self.pos_config.id)
+        self.assertEqual(
+            {p['reference'] for p in all_7d['payments']},
+            {'WIN_RECENT_01', 'WIN_STALE_36H', 'WIN_STALE_6D'},
+        )
+        self.assertFalse(stale_36h_tx.pos_order_id)

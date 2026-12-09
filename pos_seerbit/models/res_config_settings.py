@@ -74,6 +74,10 @@ class ResConfigSettings(models.TransientModel):
         related='company_id.seerbit_pos_va_match_window_minutes',
         readonly=False,
     )
+    seerbit_pos_va_display_window_days = fields.Integer(
+        related='company_id.seerbit_pos_va_display_window_days',
+        readonly=False,
+    )
     seerbit_pos_va_allow_partial = fields.Boolean(
         related='company_id.seerbit_pos_va_allow_partial',
         readonly=False,

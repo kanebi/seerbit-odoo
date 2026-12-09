@@ -46,6 +46,11 @@ class ResCompany(models.Model):
         default=30,
         help="Allowable time window between order creation and bank transfer arrival for automatic matching."
     )
+    seerbit_pos_va_display_window_days = fields.Integer(
+        string="POS VA Display Window (Days)",
+        default=1,
+        help="Only unmatched bank transfer payments within this number of days (24h per day) are displayed on the POS screen."
+    )
     seerbit_pos_va_allow_partial = fields.Boolean(
         string="Allow Partial VA Matches",
         default=False,
