@@ -410,16 +410,12 @@ export class SeerbitVaPaymentWidget extends Component {
     }
 
     async _checkPendingPaymentsCount() {
-        if (!this.vaId) return;
+        if (!this.vaId && !this.accountNumber) return;
         try {
             const count = await this.orm.call(
                 "seerbit.va.transaction",
-                "search_count",
-                [[
-                    ["va_id", "=", this.vaId],
-                    ["matching_status", "=", "unmatched"],
-                    ["status", "=", "successful"]
-                ]]
+                "get_unmatched_payments_count_for_pos",
+                [this.vaId || false, this.accountNumber || false]
             );
             this.state.unmatchedCount = count;
         } catch (e) {

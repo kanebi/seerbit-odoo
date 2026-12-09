@@ -7,7 +7,7 @@ import { SeerbitVaPaymentWidget } from "./seerbit_va_payment_widget";
 import { SeerbitVaModalPopup } from "./seerbit_va_modal_popup";
 import { patch } from "@web/core/utils/patch";
 import { onMounted, onWillUnmount } from "@odoo/owl";
-import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
+import { AlertDialog, ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { _t } from "@web/core/l10n/translation";
 
 PaymentScreenPaymentLines.components = {
@@ -96,6 +96,7 @@ patch(PosOrder.prototype, {
                     !line.seerbit_va_transaction_id &&
                     !line.seerbit_transaction_ref &&
                     !line.seerbit_is_matched &&
+                    !line.seerbit_force_validated &&
                     line.payment_status !== "done"
                 ))
         );
@@ -239,21 +240,123 @@ patch(PaymentScreen.prototype, {
         return super.updateSelectedPaymentline(amount);
     },
 
+    async _isClientOffline() {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            return true;
+        }
+        if (this.pos?.data?.network?.offline) {
+            return true;
+        }
+        if (
+            typeof window !== "undefined" &&
+            window.location?.origin?.startsWith("http") &&
+            typeof fetch === "function"
+        ) {
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
+            try {
+                await fetch("/web/webclient/version_info", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ jsonrpc: "2.0", method: "call", params: {}, id: 1 }),
+                    signal: controller?.signal,
+                });
+                return false;
+            } catch (_err) {
+                if (this.pos?.data?.network) {
+                    this.pos.data.network.offline = true;
+                }
+                return true;
+            } finally {
+                if (timeoutId) {
+                    clearTimeout(timeoutId);
+                }
+            }
+        }
+        return false;
+    },
+
+    _forceValidateTransferLines(lines) {
+        for (const line of lines) {
+            const forceRef = `OFFLINE_FORCE_${line.uuid || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`}`;
+            line.seerbit_force_validated = true;
+            line.seerbit_transaction_ref = forceRef;
+            line.transaction_id = forceRef;
+            line.payment_ref_no = forceRef;
+            line.seerbit_payer_name = line.seerbit_payer_name || "Offline Force Validated";
+            line.cardholder_name = line.cardholder_name || "Offline Force Validated";
+            line.card_type = line.card_type || "Seerbit VA (Offline)";
+            line.seerbit_is_matched = true;
+            line.seerbit_is_partially_matched = false;
+            const receiptText = `\nBank Transfer (Offline Force Validated)\nRef: ${forceRef}`;
+            if (!line.ticket || !line.ticket.includes(forceRef)) {
+                if (line.set_receipt_info) {
+                    line.set_receipt_info(receiptText);
+                } else if (line.setReceiptInfo) {
+                    line.setReceiptInfo(receiptText);
+                } else {
+                    line.ticket = (line.ticket || "") + receiptText;
+                }
+            }
+            if (line.set_payment_status) {
+                line.set_payment_status("done");
+            } else if (line.setPaymentStatus) {
+                line.setPaymentStatus("done");
+            } else {
+                line.payment_status = "done";
+            }
+        }
+    },
+
     async validateOrder(isForceValidate = false) {
-        const unmatchedTransfer = this.paymentLines.find(
+        const unmatchedTransfers = this.paymentLines.filter(
             (line) => line.payment_method_id?.payment_method_type === "transfer" &&
                 !line.seerbit_va_transaction_id &&
                 !line.seerbit_transaction_ref &&
                 !line.seerbit_is_matched &&
+                !line.seerbit_force_validated &&
                 line.payment_status !== "done"
         );
-        if (unmatchedTransfer) {
-            const transferAmt = unmatchedTransfer.get_amount ? unmatchedTransfer.get_amount() : (unmatchedTransfer.getAmount ? unmatchedTransfer.getAmount() : (unmatchedTransfer.amount || 0));
-            this.dialog.add(AlertDialog, {
-                title: _t("Bank Transfer Unmatched"),
-                body: _t("Cannot complete order: Bank transfer payment of %s has not been confirmed or matched yet. Please match the payment before validating.", this.env.utils.formatCurrency(transferAmt)),
-            });
-            return false;
+        if (unmatchedTransfers.length > 0) {
+            const totalUnmatchedAmt = unmatchedTransfers.reduce((sum, line) => {
+                const amt = line.get_amount ? line.get_amount() : (line.getAmount ? line.getAmount() : (line.amount || 0));
+                return sum + Number(amt || 0);
+            }, 0);
+            const isOffline = await this._isClientOffline();
+            if (isOffline) {
+                const confirmed = await new Promise((resolve) => {
+                    let settled = false;
+                    const finish = (val) => {
+                        if (!settled) {
+                            settled = true;
+                            resolve(val);
+                        }
+                    };
+                    this.dialog.add(ConfirmationDialog, {
+                        title: _t("No Internet Connection"),
+                        body: _t(
+                            "No internet connection detected on this client to verify the bank transfer of %s. Do you want to force validate? The order will sync automatically when back online.",
+                            this.env.utils.formatCurrency(totalUnmatchedAmt)
+                        ),
+                        confirmLabel: _t("Force Validate"),
+                        cancelLabel: _t("Cancel"),
+                        confirm: () => finish(true),
+                        cancel: () => finish(false),
+                    }, {
+                        onClose: () => finish(false),
+                    });
+                });
+                if (!confirmed) {
+                    return false;
+                }
+                this._forceValidateTransferLines(unmatchedTransfers);
+            } else {
+                this.dialog.add(AlertDialog, {
+                    title: _t("Bank Transfer Unmatched"),
+                    body: _t("Cannot complete order: Bank transfer payment of %s has not been confirmed or matched yet. Please match the payment before validating.", this.env.utils.formatCurrency(totalUnmatchedAmt)),
+                });
+                return false;
+            }
         }
 
         const partialTransfer = this.paymentLines.find(
